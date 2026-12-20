@@ -83,6 +83,18 @@ Set `EXPO_PUBLIC_API_BASE_URL` to where your API is reachable:
 - Android emulator: `http://10.0.2.2:3000`
 - Physical device: `http://<your-computer-lan-ip>:3000`
 
+### In-app sign-in (Auth0)
+
+Before releasing the native form, verify these settings for the **YellowBook Native application** in Auth0:
+
+- Enable the `Username-Password-Authentication` database connection with signup and password resets, and keep `google-oauth2` enabled for Google users.
+- Under **Settings → Advanced Settings → Grant Types**, enable **Password** (including Password Realm) for this trusted first-party client only. Retain Authorization Code and Refresh Token, API offline access, and the existing callback URLs. Do not add a client secret to Expo.
+- For Expo web, allow the app origin in **Allowed Origins (CORS)**. Verify reset email delivery and database password rules in the tenant.
+
+The password grant means the app handles passwords in memory and posts them directly to Auth0 over HTTPS. Never persist or log credentials or request bodies. Keep Auth0 attack protection enabled. Google, MFA and other challenges that need hosted authentication use an explicit browser action with PKCE; an email submission never opens it automatically.
+
+To smoke-test a release build against a test tenant, sign up, sign out and sign back in by email, check that the session survives restart, and request a password reset. Test Google and any MFA rules separately. The simulator stack below bypasses Auth0 and cannot validate tenant settings.
+
 ## Simulator test stack (seeded data, no Auth0)
 
 For testing on the iOS simulator against local data without signing in:
