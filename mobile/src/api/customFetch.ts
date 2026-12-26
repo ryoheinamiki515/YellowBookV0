@@ -11,6 +11,7 @@ import {
 import { emitAuthSessionInvalidation } from "../auth/authSessionEvents";
 import { refreshAccessToken } from "../auth/refreshAccessToken";
 import { createTokenRefresher } from "../auth/tokenRefresh";
+import { nativeFirebase } from "../auth/nativeFirebase";
 import { DEV_STACK_API_URL } from "../auth/devStackEnv";
 
 function getExpoMetroHostIp(): string | null {
@@ -52,6 +53,7 @@ function replaceLocalhostWithReachableHost(raw: string): string {
 //    Android emulator needs 10.0.2.2 for "your machine"
 //    Physical devices should use your computer LAN IP (we also retry with Expo's LAN host on failure).
 function getBaseUrl() {
+    if (nativeFirebase) return replaceLocalhostWithReachableHost(nativeFirebase.apiUrl);
     const raw = DEV_STACK_API_URL ?? process.env.EXPO_PUBLIC_API_BASE_URL;
     if (!raw) throw new Error("Missing EXPO_PUBLIC_API_BASE_URL");
 
@@ -108,7 +110,7 @@ async function executeRequest(
         const metroHost = getExpoMetroHostIp();
 
         // Keep simulator behavior intact: try localhost first, then auto-retry with Expo's LAN host.
-        if (isRelativeRequest && looksLocalhost && metroHost && Platform.OS !== "web") {
+        if (!nativeFirebase && isRelativeRequest && looksLocalhost && metroHost && Platform.OS !== "web") {
             const fallbackBaseUrl = baseUrl
                 .replace("127.0.0.1", metroHost)
                 .replace("localhost", metroHost);
@@ -141,13 +143,19 @@ export const customFetch = async <T>(
 ): Promise<T> => {
     const baseUrl = getBaseUrl();
     const fullUrl = url.startsWith("http") ? url : `${baseUrl}${url}`;
-    const token = await getToken();
+    if (nativeFirebase && !url.startsWith("/v1/")) throw new Error("Firebase requests must use relative API paths");
+    const sessionUid = nativeFirebase?.uid();
+    const token = nativeFirebase ? await nativeFirebase.token() : await getToken();
 
     let res = await executeRequest(url, baseUrl, options, token);
 
     // On 401, try to refresh the access token exactly once and retry. A 401 on the retry
     // propagates as a normal error below — we never recurse into the refresh flow twice.
-    if (res.status === 401) {
+    if (nativeFirebase && res.status === 401 && token && sessionUid === nativeFirebase.uid()) {
+        const refreshed = await nativeFirebase.token(true);
+        if (refreshed && sessionUid === nativeFirebase.uid()) res = await executeRequest(url, baseUrl, options, refreshed);
+        if (res.status === 401 && sessionUid === nativeFirebase.uid()) emitAuthSessionInvalidation({ kind: "unauthorized", status: 401, url: fullUrl });
+    } else if (!nativeFirebase && res.status === 401) {
         const refreshResult = await tokenRefresher.ensureFreshAccessToken();
 
         if (refreshResult.status === "refreshed") {

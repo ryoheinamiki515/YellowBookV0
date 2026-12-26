@@ -16,6 +16,7 @@ import { serializePlanActivity } from "./api/serializers/planActivity.js";
 import { serializeBirthday, serializePerson, linkedUserProfileSelect } from "./api/serializers/person.js";
 import { serializeConnection } from "./api/serializers/connection.js";
 import { auth as auth0JwtCheck } from "express-oauth2-jwt-bearer";
+import { firebaseLinksFromEnv } from "./middleware/firebaseLinks.js";
 import { makeRequireUser } from "./middleware/requireUser.js";
 import { assertDevAuthAllowed, devAuthenticate, isDevAuthEnabled } from "./middleware/devAuth.js";
 import { makeLinkPreviewRouter } from "./linkPreviewRouter.js";
@@ -124,6 +125,7 @@ if (isDevAuthEnabled(process.env)) {
 
 const requireUser = makeRequireUser({
     prisma,
+    firebaseLinks: firebaseLinksFromEnv(process.env),
     authenticate: isDevAuthEnabled(process.env)
         ? devAuthenticate
         : auth0JwtCheck({
