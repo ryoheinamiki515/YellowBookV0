@@ -1,5 +1,7 @@
 import { expect, jest, test } from "@jest/globals";
 import * as sdk from "@react-native-firebase/auth";
+import { TamaguiProvider } from "tamagui";
+import config from "../../tamagui.config";
 import { LoginForm } from "../components/LoginForm";
 import { AppTextInput } from "../components/AppTextInput";
 import { DetailFooterAction } from "../components/DetailFooterAction";
@@ -7,10 +9,6 @@ import { nativeFirebase } from "./nativeFirebase";
 import { customFetch } from "../api/customFetch";
 import { subscribeAuthSessionInvalidation } from "./authSessionEvents";
 
-jest.mock("tamagui", () => {
-    const { View, Text } = require("react-native");
-    return { Text, XStack: View, YStack: View, useTheme: () => ({}) };
-});
 jest.mock("expo-constants", () => ({ expoConfig: { extra: { firebaseAuth: { local: true, apiUrl: "http://127.0.0.1:3987", projectId: "demo-fixture" } } } }));
 jest.mock("../lib/tokenStorage", () => ({}));
 jest.mock("@react-native-firebase/auth", () => {
@@ -69,7 +67,7 @@ test("unlinked profile rejection renews once, then invalidates without Auth0 fal
 test("registered form submits just the native sign-in and clears the masked password", async () => {
     const { create, act } = require("react-test-renderer");
     let screen: ReturnType<typeof create>;
-    await act(async () => { screen = create(<LoginForm />); });
+    await act(async () => { screen = create(<TamaguiProvider config={config} defaultTheme="light"><LoginForm /></TamaguiProvider>); });
     const inputs = () => screen.root.findAllByType(AppTextInput);
     const actions = () => screen.root.findAllByType(DetailFooterAction);
     expect(actions()).toHaveLength(1);
@@ -98,7 +96,7 @@ test.each(["cancel", "send", "failure", "changed user"])("unverified account: %s
     Object.assign(user, { emailVerified: false });
     let screen: ReturnType<typeof create>;
     try {
-        await act(async () => { screen = create(<LoginForm />); });
+        await act(async () => { screen = create(<TamaguiProvider config={config} defaultTheme="light"><LoginForm /></TamaguiProvider>); });
         const inputs = () => screen.root.findAllByType(AppTextInput);
         const buttons = () => screen.root.findAllByType(DetailFooterAction);
         await act(async () => {
@@ -160,16 +158,15 @@ test('a successful renewal retries the same API request without Auth0 storage', 
 
 test('the form rejects blank input and only requests recovery after an explicit submit', async () => {
     const { create, act } = require('react-test-renderer');
-    const { Text } = require('react-native');
     jest.mocked(sdk.sendPasswordResetEmail).mockClear();
     jest.mocked(sdk.signInWithEmailAndPassword).mockClear();
     let screen: ReturnType<typeof create>;
-    await act(async () => { screen = create(<LoginForm />); });
+    await act(async () => { screen = create(<TamaguiProvider config={config} defaultTheme="light"><LoginForm /></TamaguiProvider>); });
     const actions = () => screen.root.findAllByType(DetailFooterAction);
     await act(async () => { await actions()[0].props.onPress(); });
     expect(JSON.stringify(screen.toJSON())).toMatch(/Enter a valid email address/);
     expect(sdk.signInWithEmailAndPassword).not.toHaveBeenCalled();
-    const forgot = screen.root.findAllByType(Text).find((t: any) => t.props.children === 'Forgot password?');
+    const forgot = screen.root.findAll((n: any) => n.props.children === 'Forgot password?' && n.props.onPress)[0];
     await act(async () => { forgot.props.onPress(); });
     expect(actions()[0].props.label).toBe('Send Reset Link');
     expect(screen.root.findAllByType(AppTextInput)).toHaveLength(1);
