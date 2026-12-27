@@ -38,6 +38,7 @@ yarn-error.*
 
 # credentials
 credentials.json
+/.firebase-local/
 
 # generated native folders
 /ios

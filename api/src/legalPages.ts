@@ -49,7 +49,7 @@ export const PRIVACY_PAGE: LegalPage = {
 
 <h2>What we collect</h2>
 <ul>
-  <li><strong>Account details.</strong> When you sign in, our sign-in provider (Auth0) gives us a unique account identifier. You may also add a display name, birthday and profile photo.</li>
+  <li><strong>Account details.</strong> When you sign in, our sign-in provider (Auth0 or Google Firebase Authentication) gives us a unique account identifier. Firebase Authentication processes your email and password when you use the native sign-in form. You may also add a display name, birthday and profile photo.</li>
   <li><strong>What you write in the app.</strong> The people you add (names, pronouns, neighborhoods, birthdays, notes) and the plans you create (titles, dates, places, notes and participants).</li>
   <li><strong>Connections and sharing.</strong> If you connect with another YellowBook user or share a plan, we store that connection and which plans you shared.</li>
   <li><strong>Push notification token.</strong> If you allow notifications, we store your device's push token so we can tell you when a connection shares a plan with you.</li>
@@ -63,7 +63,7 @@ export const PRIVACY_PAGE: LegalPage = {
 <p>Your people and notes are visible only to you. A plan is visible to someone else only if you share it with them or invite them to it. Connected users can see your display name and profile photo.</p>
 
 <h2>Service providers</h2>
-<p>We rely on a small number of providers to run YellowBook: Auth0 (sign-in), Railway (app servers and database), Cloudflare R2 (profile photo storage) and Expo / Apple Push Notification service (notifications). They process data only on our behalf.</p>
+<p>We rely on a small number of providers to run YellowBook: Auth0 and Google Firebase Authentication (sign-in), Railway (app servers and database), Cloudflare R2 (profile photo storage) and Expo / Apple Push Notification service (notifications). They process data only on our behalf.</p>
 
 <h2>Keeping and deleting your data</h2>
 <p>We keep your data while your account exists. You can delete your account at any time from the app (Profile → Settings → Delete Account). This permanently removes your profile, people, plans, notes, connections and push tokens from our systems. You can also request deletion or a copy of your data by emailing ${mail}.</p>

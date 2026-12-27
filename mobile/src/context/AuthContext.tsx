@@ -7,6 +7,7 @@ import React, {
     useState,
 } from "react";
 
+import { nativeFirebase } from "../auth/nativeFirebase";
 import { subscribeAuthSessionInvalidation } from "../auth/authSessionEvents";
 import {
     clearPendingPath as clearPendingPathStorage,
@@ -41,6 +42,7 @@ interface AuthContextData {
     pendingPath: string | null;
     profileNameSuggestion: string | null;
     sessionStatus: AuthSessionStatus;
+    profileAccessDenied: boolean;
     signIn: (input: SignInInput) => Promise<void>;
     signOut: () => Promise<void>;
     rememberPendingPath: (path: string | null | undefined) => Promise<void>;
@@ -55,6 +57,7 @@ const AuthContext = createContext<AuthContextData>({
     pendingPath: null,
     profileNameSuggestion: null,
     sessionStatus: "checking",
+    profileAccessDenied: false,
     signIn: async () => {},
     signOut: async () => {},
     rememberPendingPath: async () => {},
@@ -75,6 +78,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [profileNameSuggestion, setProfileNameSuggestion] = useState<string | null>(null);
     const [sessionStatus, setSessionStatus] =
         useState<AuthSessionStatus>("checking");
+    const [profileAccessDenied, setProfileAccessDenied] = useState(false);
     const signOutInFlightRef = useRef<Promise<void> | null>(null);
 
     const clearPendingPath = useCallback(async () => {
@@ -94,6 +98,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }, []);
 
     const signIn = useCallback(async ({ accessToken, refreshToken, profileNameSuggestion }: SignInInput) => {
+        if (nativeFirebase) throw new Error("Native sessions are managed by Firebase");
         const nextSuggestion = normalizeProfileNameSuggestion(profileNameSuggestion);
 
         await Promise.all([
@@ -119,6 +124,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             setSessionStatus("unauthenticated");
 
             try {
+                if (nativeFirebase) {
+                    // Invalidating a Firebase session must not leave an old Auth0 login on disk.
+                    if (!nativeFirebase.local) await unregisterPushTokenForSignOut().catch(() => {});
+                    await nativeFirebase.signOut();
+                    await Promise.all([clearPendingPathStorage(), removeToken(), removeRefreshToken(), clearProfileNameSuggestionStorage()]);
+                    return;
+                }
                 // Before clearing the session token so this request is still
                 // authenticated; failures are swallowed internally.
                 await unregisterPushTokenForSignOut();
@@ -144,6 +156,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     useEffect(() => {
         let mounted = true;
+
+        if (nativeFirebase) {
+            let firstEvent = true;
+            const pending = getPendingPath().catch(() => null);
+            const unsubscribe = nativeFirebase.observe(async (verified) => {
+                const initialPath = await pending;
+                if (!mounted) return;
+                if (firstEvent) setPendingPath(initialPath);
+                firstEvent = false;
+                if (verified) setProfileAccessDenied(false);
+                setSessionStatus(verified ? "authenticated" : "unauthenticated");
+            });
+            return () => { mounted = false; unsubscribe(); };
+        }
 
         async function load() {
             try {
@@ -178,6 +204,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     useEffect(() => {
         return subscribeAuthSessionInvalidation(() => {
+            if (nativeFirebase) setProfileAccessDenied(true);
             void signOut();
         });
     }, [signOut]);
@@ -185,12 +212,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return (
         <AuthContext.Provider
             value={{
-                hasToken: sessionStatus === "authenticated" && !!authToken,
+                hasToken: sessionStatus === "authenticated" && (!!nativeFirebase || !!authToken),
                 authToken,
                 isLoading: sessionStatus === "checking",
                 pendingPath,
                 profileNameSuggestion,
                 sessionStatus,
+                profileAccessDenied,
                 signIn,
                 signOut,
                 rememberPendingPath,

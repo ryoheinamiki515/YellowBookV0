@@ -1,0 +1,13 @@
+# Run against an already opened Firebase build. No credentials, sign-in or email requests.
+
+appId: dev.yellowbook.mobile
+---
+- assertVisible: 'Sign In'
+- assertVisible: 'Email'
+- assertVisible: 'Password'
+- tapOn: 'Sign In'
+- assertVisible: 'Enter a valid email address.'
+- tapOn: 'Forgot password.*'
+- assertVisible: 'Send Reset Link'
+- tapOn: 'Back to Sign In'
+- assertVisible: 'Sign In'

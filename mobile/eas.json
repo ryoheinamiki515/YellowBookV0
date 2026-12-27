@@ -27,6 +27,22 @@
       "extends": "base",
       "autoIncrement": true,
       "channel": "production"
+    },
+    "firebase-preview": {
+      "extends": "preview",
+      "channel": "firebase-preview",
+      "env": {
+        "YB_FIREBASE_NATIVE": "1",
+        "EXPO_PUBLIC_API_BASE_URL": "https://yellowbookv0-production.up.railway.app"
+      }
+    },
+    "firebase-production": {
+      "extends": "production",
+      "channel": "firebase-production",
+      "env": {
+        "YB_FIREBASE_NATIVE": "1",
+        "EXPO_PUBLIC_API_BASE_URL": "https://yellowbookv0-production.up.railway.app"
+      }
     }
   },
   "submit": {

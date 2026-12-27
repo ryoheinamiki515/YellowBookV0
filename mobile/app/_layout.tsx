@@ -16,6 +16,7 @@ import { ActivityIndicator, View } from "react-native";
 import { TamaguiProvider, Text, YStack } from "tamagui";
 
 import { DetailFooterAction } from "../src/components/DetailFooterAction";
+import { nativeFirebase } from "../src/auth/nativeFirebase";
 import { AuthProvider, useAuth } from "../src/context/AuthContext";
 import { useMeProfile } from "../src/hooks/useMeProfile";
 import { usePushNotifications } from "../src/hooks/usePushNotifications";
@@ -88,7 +89,7 @@ function ProtectedLayout() {
     const meProfile = useMeProfile();
 
     usePushNotifications({
-        isAuthenticated: hasToken,
+        isAuthenticated: !nativeFirebase?.local && hasToken,
         isReady: hasToken && meProfile.hasCompletedProfile,
     });
 

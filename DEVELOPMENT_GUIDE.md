@@ -120,3 +120,7 @@ Should return JSON with `"status":"ok"`.
 ```bash
 docker compose down
 ```
+
+## Native Firebase login
+
+See [the opt-in rollout and rollback guide](FIREBASE_TRANSITION.md). Ordinary builds keep Auth0.
