@@ -28,6 +28,8 @@ model User {
   memberships         PlanMembership[]
   planActivities      PlanActivity[]
   pushTokens          PushToken[]
+  assistantGrants     AssistantGrant[]
+  assistantAuthCodes  AssistantAuthCode[]
 }
 
 model Person {
@@ -188,6 +190,66 @@ model PushToken {
   updatedAt DateTime @updatedAt
 
   @@index([userId])
+}
+
+/// An AI assistant app (Claude, ChatGPT, ...) that registered itself through OAuth dynamic client
+/// registration. Registration alone gives no access: see AssistantGrant.
+model AssistantClient {
+  id        String   @id @db.VarChar(64)
+  /// OAuth client metadata as returned to the client (RFC 7591).
+  info      Json
+  createdAt DateTime @default(now())
+
+  grants    AssistantGrant[]
+  authCodes AssistantAuthCode[]
+}
+
+/// Single-use authorization code, exchanged for tokens within minutes. Only its SHA-256 is stored.
+model AssistantAuthCode {
+  codeHash      String          @id @db.VarChar(64)
+  clientId      String          @db.VarChar(64)
+  client        AssistantClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId        String          @db.Uuid
+  user          User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  redirectUri   String          @db.Text
+  codeChallenge String          @db.VarChar(128)
+  expiresAt     DateTime
+
+  @@index([userId])
+  @@index([clientId])
+}
+
+/// A user's permission for one assistant to use their people and plans. Deleting it revokes access.
+model AssistantGrant {
+  id        String          @id @default(uuid()) @db.Uuid
+  userId    String          @db.Uuid
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clientId  String          @db.VarChar(64)
+  client    AssistantClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  createdAt DateTime        @default(now())
+
+  tokens AssistantToken[]
+
+  @@index([userId])
+  @@index([clientId])
+}
+
+/// Access and refresh tokens. Only their SHA-256 is stored.
+model AssistantToken {
+  tokenHash String             @id @db.VarChar(64)
+  grantId   String             @db.Uuid
+  grant     AssistantGrant     @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  kind      AssistantTokenKind
+  expiresAt DateTime
+  /// Set when a refresh token is exchanged for a new one.
+  rotatedAt DateTime?
+
+  @@index([grantId])
+}
+
+enum AssistantTokenKind {
+  ACCESS
+  REFRESH
 }
 
 enum PlanMemberRole {

@@ -18,6 +18,18 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:16
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app
+          POSTGRES_DB: events
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U app" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # Used only by the assistant end-to-end tests; everything else runs without a database.
+      ASSISTANT_TEST_DATABASE_URL: postgresql://app:app@localhost:5432/events
     defaults:
       run:
         working-directory: api
@@ -35,5 +47,9 @@ jobs:
       # Generate the Prisma client (no DB connection needed) so modules that
       # import @prisma/client at runtime resolve.
       - run: npm run build
+
+      - run: npx prisma migrate deploy
+        env:
+          DATABASE_URL: ${{ env.ASSISTANT_TEST_DATABASE_URL }}
 
       - run: npm test

@@ -124,3 +124,7 @@ docker compose down
 ## Native Firebase login
 
 See [the opt-in rollout and rollback guide](FIREBASE_TRANSITION.md). Ordinary builds keep Auth0.
+
+## AI assistants (MCP)
+
+See [ASSISTANTS.md](ASSISTANTS.md) for setup, connecting Claude or ChatGPT, and testing.

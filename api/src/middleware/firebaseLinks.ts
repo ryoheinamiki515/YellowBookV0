@@ -1,5 +1,5 @@
 import { initializeApp } from "firebase-admin/app";
-import { getAuth, type Auth } from "firebase-admin/auth";
+import { getAuth, type Auth, type DecodedIdToken } from "firebase-admin/auth";
 import { UnauthorizedError } from "express-oauth2-jwt-bearer";
 import { z } from "zod";
 import type { Authenticate } from "./requireUser.js";
@@ -49,6 +49,26 @@ export function firebaseLinksFromEnv(env: NodeJS.ProcessEnv): FirebaseLinks | un
     return { projectId, links, auth, keyless: env.YB_FIREBASE_KEYLESS === "1" };
 }
 
+/** Verifies a Firebase ID token and returns the YellowBook profile linked to it. Throws UnauthorizedError. */
+export async function verifyLinkedFirebaseToken(token: string, config: FirebaseLinks) {
+    const expected = `https://securetoken.google.com/${config.projectId}`;
+    let claims: DecodedIdToken;
+    try {
+        // Keyless skips the privileged account lookup, not signature or expiry checks.
+        claims = await config.auth.verifyIdToken(token, config.keyless !== true);
+        if (claims.iss !== expected || claims.aud !== config.projectId || claims.sub !== claims.uid ||
+            !Number.isFinite(claims.exp) || claims.exp <= Date.now() / 1000 ||
+            claims.email_verified !== true || claims.firebase?.sign_in_provider !== "password" || claims.firebase.tenant) {
+            throw new Error("Invalid Firebase identity");
+        }
+    } catch {
+        throw new UnauthorizedError("Invalid Firebase ID token");
+    }
+    const link = config.links.find(pair => pair.uid === claims.uid);
+    if (!link) throw new UnauthorizedError("No linked profile");
+    return { link, authTime: claims.auth_time };
+}
+
 // The untrusted issuer only selects a verifier. It never authorizes a request.
 export function withFirebaseLinks(auth0: Authenticate, config: FirebaseLinks): Authenticate {
     return async (req, res, next) => {
@@ -66,20 +86,12 @@ export function withFirebaseLinks(auth0: Authenticate, config: FirebaseLinks): A
         const expected = `https://securetoken.google.com/${config.projectId}`;
         if (issuer !== expected) return next(new UnauthorizedError("Wrong Firebase project"));
         try {
-            // Keyless skips the privileged account lookup, not signature or expiry checks.
-            const claims = await config.auth.verifyIdToken(token, config.keyless !== true);
-            if (claims.iss !== expected || claims.aud !== config.projectId || claims.sub !== claims.uid ||
-                !Number.isFinite(claims.exp) || claims.exp <= Date.now() / 1000 ||
-                claims.email_verified !== true || claims.firebase?.sign_in_provider !== "password" || claims.firebase.tenant) {
-                throw new Error("Invalid Firebase identity");
-            }
-            const link = config.links.find(pair => pair.uid === claims.uid);
-            if (!link) return next(new UnauthorizedError("No linked profile"));
+            const { link } = await verifyLinkedFirebaseToken(token, config);
             // Keep the existing API subject and require the original UUID as well.
             Object.assign(req, { auth: { payload: { sub: link.auth0Sub } } });
             res.locals.linkedUserId = link.userId;
-        } catch {
-            return next(new UnauthorizedError("Invalid Firebase ID token"));
+        } catch (err) {
+            return next(err);
         }
         next();
     };

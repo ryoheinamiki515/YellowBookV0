@@ -20,6 +20,7 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1018.0",
     "@aws-sdk/s3-request-presigner": "^3.1018.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@prisma/client": "^5.22.0",
     "@resvg/resvg-js": "^2.6.2",
     "cookie-parser": "^1.4.7",
@@ -28,6 +29,7 @@
     "express": "^5.2.1",
     "express-oauth2-jwt-bearer": "^1.7.4",
     "express-openapi-validator": "^5.6.0",
+    "express-rate-limit": "^8.7.6",
     "firebase-admin": "^14.7.0",
     "prisma": "^5.22.0",
     "tsx": "^4.21.0",

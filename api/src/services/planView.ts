@@ -1,4 +1,4 @@
-import type { PrismaClient, PlanMemberRole, PlanMemberResponse } from "@prisma/client";
+import type { Prisma, PrismaClient, PlanMemberRole, PlanMemberResponse } from "@prisma/client";
 import { buildSharedPeople, type SharedPerson } from "../api/serializers/socialPlan.js";
 import { SYSTEM_LINKED_PERSON_PLACEHOLDER } from "../personLinking.js";
 
@@ -44,7 +44,7 @@ export function derivePermissions(role: PlanMemberRole): PlanPermissions {
 }
 
 export async function loadConnectionMapForUser(
-    prisma: PrismaClient,
+    prisma: Prisma.TransactionClient,
     userId: string
 ) {
     const linkedPeople = await prisma.person.findMany({
@@ -77,7 +77,7 @@ export async function loadConnectionMapForUser(
 }
 
 export async function getPlanView(
-    prisma: PrismaClient,
+    prisma: Prisma.TransactionClient,
     viewerId: string,
     planId: string
 ): Promise<PlanView | null> {
@@ -185,7 +185,7 @@ export async function getPlanView(
 export type AssertPermissionError = { status: number; expose: boolean; message: string };
 
 export async function assertPlanPermission(
-    prisma: PrismaClient,
+    prisma: Prisma.TransactionClient,
     viewerId: string,
     planId: string,
     permission: keyof PlanPermissions
