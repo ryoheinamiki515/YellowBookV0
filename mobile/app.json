@@ -18,7 +18,8 @@
       "supportsTablet": true,
       "bundleIdentifier": "dev.yellowbook.mobile",
       "associatedDomains": [
-        "applinks:yellowbookv0-production.up.railway.app"
+        "applinks:yellowbookv0-production.up.railway.app",
+        "webcredentials:yellowbookv0-production.up.railway.app"
       ],
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false

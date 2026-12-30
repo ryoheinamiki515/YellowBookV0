@@ -93,6 +93,8 @@ app.get("/.well-known/apple-app-site-association", (_req, res) => {
                 },
             ],
         },
+        // Lets iOS AutoFill offer logins saved for this domain inside the app.
+        webcredentials: { apps: [`${teamId}.${IOS_BUNDLE_ID}`] },
     });
 });
 
