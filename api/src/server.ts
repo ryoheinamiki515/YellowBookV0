@@ -5,7 +5,7 @@ import cors from "cors";
 import cookieParser from "cookie-parser";
 import type { Request, Response, NextFunction } from "express";
 import { z } from "zod";
-import { PrismaClient, type Prisma } from "@prisma/client";
+import { PrismaClient } from "@prisma/client";
 import { middleware as openapiValidator } from "express-openapi-validator";
 import {
     buildSharedPeople,
@@ -21,11 +21,10 @@ import { makeRequireUser } from "./middleware/requireUser.js";
 import { assertDevAuthAllowed, devAuthenticate, isDevAuthEnabled } from "./middleware/devAuth.js";
 import { makeLinkPreviewRouter } from "./linkPreviewRouter.js";
 import { makeLegalPagesRouter } from "./legalPages.js";
-import { planEtag, representationEtag, ifMatchFailed } from "./api/etag.js";
+import { makeAssistantApp } from "./assistants/router.js";
+import { assistantSignInFromEnv } from "./assistants/signIn.js";
+import { planEtag, representationEtag } from "./api/etag.js";
 import { makeWithIdempotency } from "./api/idempotency.js";
-import { decodeCursor, encodeCursor } from "./api/pagination/planCursor.js";
-import { decodeDisplayNameCursor, encodeDisplayNameCursor } from "./api/pagination/planCursor.js";
-import { PlanPatchSchema, toPrismaUpdate, validateTimeSemantics } from "./api/patch/planPatch.js";
 import { generateToken } from "./api/tokens.js";
 import { mergePeople } from "./personMerge.js";
 import { linkOrCreateLinkedPerson } from "./personLinking.js";
@@ -34,6 +33,22 @@ import { acceptConnectionInvite } from "./services/connectionInvite.js";
 import { createProfileImageUploadUrl, deleteProfileImage } from "./r2.js";
 import { sendPushToUsers } from "./services/pushNotifications.js";
 import { deleteAccount } from "./services/accountDeletion.js";
+import {
+    PersonBirthdaySchema,
+    createPerson,
+    deletePerson,
+    getPerson,
+    listPeople,
+    patchPerson,
+} from "./services/people.js";
+import {
+    addParticipant,
+    createPlan,
+    deletePlan,
+    listPlans,
+    patchPlan,
+    removeParticipant,
+} from "./services/plans.js";
 import {
     getPlanView,
     assertPlanPermission,
@@ -110,6 +125,18 @@ const APP_BASE_URL =
 app.use(makeLinkPreviewRouter(prisma, APP_BASE_URL));
 app.use(makeLegalPagesRouter());
 
+assertDevAuthAllowed(process.env);
+const port = Number(process.env.PORT ?? 3000);
+const firebaseLinks = firebaseLinksFromEnv(process.env);
+
+// AI assistants (MCP). Off unless Firebase links and YB_FIREBASE_WEB_API_KEY are set; see ASSISTANTS.md.
+const assistantSignIn = assistantSignInFromEnv(process.env, prisma, firebaseLinks);
+if (assistantSignIn) {
+    const isLocal = isDevAuthEnabled(process.env) && !process.env.APP_BASE_URL;
+    const baseUrl = isLocal ? `http://localhost:${port}` : APP_BASE_URL;
+    app.use(makeAssistantApp({ prisma, signIn: assistantSignIn, baseUrl }));
+}
+
 app.use(
     openapiValidator({
         apiSpec: path.join(process.cwd(), "openapi.yaml"),
@@ -118,14 +145,13 @@ app.use(
     })
 );
 
-assertDevAuthAllowed(process.env);
 if (isDevAuthEnabled(process.env)) {
     console.warn("DEV_AUTH=1: accepting dev tokens (Bearer dev:<name>) instead of Auth0. Local testing only.");
 }
 
 const requireUser = makeRequireUser({
     prisma,
-    firebaseLinks: firebaseLinksFromEnv(process.env),
+    firebaseLinks,
     authenticate: isDevAuthEnabled(process.env)
         ? devAuthenticate
         : auth0JwtCheck({
@@ -304,83 +330,6 @@ v1.delete("/me/push-tokens/:token", ...requireUser(), async (req, res, next) => 
 // ---------------------------------------------------------------------------
 // Validation Helpers
 // ---------------------------------------------------------------------------
-const SocialPlanConstraints = z
-    .object({
-        timePrecision: z.enum(["UNSPECIFIED", "NONE", "WINDOW", "EXACT"]),
-        anchorStart: z.date().nullable(),
-        anchorEnd: z.date().nullable(),
-    })
-    .superRefine((data, ctx) => {
-        if (data.timePrecision === "NONE" || data.timePrecision === "UNSPECIFIED") {
-            if (data.anchorStart !== null || data.anchorEnd !== null) {
-                ctx.addIssue({
-                    code: z.ZodIssueCode.custom,
-                    message: `anchorStart and anchorEnd must be null when timePrecision is ${data.timePrecision}`,
-                    path: ["timePrecision"],
-                });
-            }
-        }
-
-        if (data.timePrecision === "WINDOW" || data.timePrecision === "EXACT") {
-            if (data.anchorStart === null) {
-                ctx.addIssue({
-                    code: z.ZodIssueCode.custom,
-                    message: `anchorStart is required when timePrecision is ${data.timePrecision}`,
-                    path: ["anchorStart"],
-                });
-            }
-        }
-
-        if (data.anchorStart && data.anchorEnd && data.anchorEnd < data.anchorStart) {
-            ctx.addIssue({
-                code: z.ZodIssueCode.custom,
-                message: "anchorEnd cannot be before anchorStart",
-                path: ["anchorEnd"],
-            });
-        }
-    });
-
-const PersonBirthdaySchema = z
-    .object({
-        month: z.number().int().min(1).max(12),
-        day: z.number().int().min(1).max(31),
-        year: z.number().int().min(1900).max(2100).nullable().optional(),
-    })
-    .superRefine((data, ctx) => {
-        // Validate actual calendar day while allowing yearless birthdays.
-        const year = data.year ?? 2000; // leap-safe reference year
-        const dt = new Date(Date.UTC(year, data.month - 1, data.day));
-        const valid =
-            dt.getUTCFullYear() === year &&
-            dt.getUTCMonth() === data.month - 1 &&
-            dt.getUTCDate() === data.day;
-
-        if (!valid) {
-            ctx.addIssue({
-                code: z.ZodIssueCode.custom,
-                message: "birthday is not a valid calendar date",
-                path: ["day"],
-            });
-        }
-    });
-
-const CreatePersonSchema = z.object({
-    displayName: z.string().trim().min(1).max(120),
-    pronouns: z.string().trim().min(1).max(80).nullable().optional(),
-    neighborhood: z.string().trim().min(1).max(120).nullable().optional(),
-    notes: z.string().trim().max(20000).nullable().optional(),
-    birthday: PersonBirthdaySchema.nullable().optional(),
-});
-
-const PatchPersonSchema = z.object({
-    displayName: z.string().trim().min(1).max(120).optional(),
-    pronouns: z.string().trim().min(1).max(80).nullable().optional(),
-    neighborhood: z.string().trim().min(1).max(120).nullable().optional(),
-    notes: z.string().trim().max(20000).nullable().optional(),
-    birthday: PersonBirthdaySchema.nullable().optional(),
-    archivedAt: z.string().datetime().nullable().optional(),
-});
-
 const MergePersonSchema = z.object({
     sourcePersonId: z.string().uuid(),
 });
@@ -400,85 +349,15 @@ function toJsonSafe<T>(value: T): T {
 
 // loadConnectionMapForUser moved to services/planView.ts
 
-function toPersonCreateData(ownerId: string, input: z.infer<typeof CreatePersonSchema>): Prisma.PersonUncheckedCreateInput {
-    return {
-        ownerId,
-        displayName: input.displayName,
-        pronouns: nullIfBlank(input.pronouns),
-        neighborhood: nullIfBlank(input.neighborhood),
-        notes: nullIfBlank(input.notes),
-        birthdayMonth: input.birthday?.month ?? null,
-        birthdayDay: input.birthday?.day ?? null,
-        birthdayYear: input.birthday?.year ?? null,
-        archivedAt: null,
-    };
-}
-
-function toPersonPatchData(patch: z.infer<typeof PatchPersonSchema>): Prisma.PersonUncheckedUpdateInput {
-    const data: Prisma.PersonUncheckedUpdateInput = {};
-
-    if ("displayName" in patch && patch.displayName !== undefined) data.displayName = patch.displayName;
-    if ("pronouns" in patch) data.pronouns = nullIfBlank(patch.pronouns);
-    if ("neighborhood" in patch) data.neighborhood = nullIfBlank(patch.neighborhood);
-    if ("notes" in patch) data.notes = nullIfBlank(patch.notes);
-    if ("birthday" in patch) {
-        data.birthdayMonth = patch.birthday?.month ?? null;
-        data.birthdayDay = patch.birthday?.day ?? null;
-        data.birthdayYear = patch.birthday?.year ?? null;
-    }
-    if ("archivedAt" in patch) {
-        data.archivedAt = patch.archivedAt ? new Date(patch.archivedAt) : null;
-    }
-
-    return data;
-}
-
 // ---------------------------------------------------------------------------
 // POST /plans — Create a social plan
 // ---------------------------------------------------------------------------
-const CreatePlanSchema = z
-    .object({
-        intentText: z.string().min(1).max(2000),
-        contextNote: z.string().max(2000).optional(),
-        locationText: z.string().max(500).optional(),
-        timePrecision: z.enum(["UNSPECIFIED", "NONE", "WINDOW", "EXACT"]).default("NONE"),
-        anchorStart: z.string().datetime().nullable().optional(),
-        anchorEnd: z.string().datetime().nullable().optional(),
-        timezone: z.string().max(64).optional(),
-    })
-    .superRefine((data, ctx) => {
-        // Run deep constraints
-        SocialPlanConstraints.parse({
-            timePrecision: data.timePrecision,
-            anchorStart: data.anchorStart ? new Date(data.anchorStart) : null,
-            anchorEnd: data.anchorEnd ? new Date(data.anchorEnd) : null,
-        });
-    });
-
 v1.post(
     "/plans",
     ...requireUser(),
     withIdempotency("POST /v1/plans", async (req, res, next) => {
         try {
-            const data = CreatePlanSchema.parse(req.body);
-
-            const ownerId = (req as any).userId;
-
-            const plan = await prisma.socialPlan.create({
-                data: {
-                    ownerId,
-                    intentText: data.intentText,
-                    contextNote: data.contextNote ?? null,
-                    locationText: data.locationText ?? null,
-                    timePrecision: data.timePrecision,
-                    anchorStart: data.anchorStart ? new Date(data.anchorStart) : null,
-                    anchorEnd: data.anchorEnd ? new Date(data.anchorEnd) : null,
-                    timezone: data.timezone ?? null,
-                    memberships: {
-                        create: { userId: ownerId, role: "OWNER", response: "ACCEPTED" },
-                    },
-                },
-            });
+            const plan = await createPlan(prisma, (req as any).userId, req.body);
 
             res.setHeader("ETag", planEtag(plan));
             res.status(201).json({ data: serializeSocialPlan(plan) });
@@ -518,149 +397,23 @@ v1.get(
                     state === "ARCHIVED"
             );
 
-            const limit = Math.min(Math.max(Number(req.query.limit ?? 50), 1), 200);
-            const cursorStr = typeof req.query.cursor === "string" ? req.query.cursor : undefined;
-
-            let cursor: { updatedAt: Date; id: string } | null = null;
-            if (cursorStr) {
-                try {
-                    const c = decodeCursor(cursorStr);
-                    cursor = { updatedAt: new Date(c.updatedAt), id: c.id };
-                } catch (e) {
-                    return next({ status: 400, expose: true, message: "invalid_cursor" });
-                }
-            }
-
-            const orderBy = [{ updatedAt: "desc" as const }, { id: "desc" as const }];
-
-            const cursorFilter = cursor
-                ? {
-                    OR: [
-                        { updatedAt: { lt: cursor.updatedAt } },
-                        { updatedAt: cursor.updatedAt, id: { lt: cursor.id } },
-                    ],
-                }
-                : {};
-            const stateFilter =
-                planStates.length > 0
-                    ? { state: { in: planStates } }
-                    : {};
-            const participantPerson = participantPersonId
-                ? await prisma.person.findFirst({
-                    where: { id: participantPersonId, ownerId: userId },
-                    select: { id: true, linkedUserId: true },
-                })
-                : null;
-            const participantFilter =
-                participantPersonId == null
-                    ? {}
-                    : participantPerson
-                      ? {
-                          OR: [
-                              { participants: { some: { personId: participantPerson.id } } },
-                              ...(participantPerson.linkedUserId
-                                  ? [
-                                      { ownerId: participantPerson.linkedUserId },
-                                      {
-                                          participants: {
-                                              some: {
-                                                  person: {
-                                                      is: { linkedUserId: participantPerson.linkedUserId },
-                                                  },
-                                              },
-                                          },
-                                      },
-                                  ]
-                                  : []),
-                          ],
-                        }
-                      : { id: { in: [] as string[] } };
-
-            const roleFilter =
-                scope === "owned"
-                    ? { role: "OWNER" as const }
-                    : scope === "subscribed"
-                      ? { role: "MEMBER" as const }
-                      : {};
-
-            const membershipFilter = {
-                memberships: { some: { userId, ...roleFilter } },
-            };
-
             // markedDone=true: fetch only plans the viewer personally marked done
             // (inverts the default filter that hides them)
-            const viewerDoneFilter = markedDone
-                ? { memberships: { some: { userId, markedDoneAt: { not: null } } } }
-                : planStates.includes("DONE")
-                  ? {}
-                  : { memberships: { some: { userId, markedDoneAt: null } } };
+            const viewerDone = markedDone ? "only" : planStates.includes("DONE") ? "any" : "hide";
 
-            const rows = await prisma.socialPlan.findMany({
-                where: {
-                    ...membershipFilter,
-                    ...cursorFilter,
-                    ...stateFilter,
-                    ...participantFilter,
-                    ...viewerDoneFilter,
-                },
-                orderBy,
-                take: limit + 1,
-                include: {
-                    owner: { select: { displayName: true, profileImageUrl: true } },
-                    memberships: {
-                        where: { userId },
-                        take: 1,
-                    },
-                    participants: {
-                        include: {
-                            person: {
-                                select: {
-                                    linkedUserId: true,
-                                    displayName: true,
-                                    linkedUser: { select: { profileImageUrl: true } },
-                                },
-                            },
-                        },
-                    },
-                },
-            });
-
-            const hasNext = rows.length > limit;
-            const pageItems = hasNext ? rows.slice(0, limit) : rows;
-
-            let nextCursor: string | null = null;
-            if (hasNext && pageItems.length > 0) {
-                const last = pageItems[pageItems.length - 1]!;
-                nextCursor = encodeCursor({ updatedAt: last.updatedAt.toISOString(), id: last.id });
-            }
-
-            const connectionMap = await loadConnectionMapForUser(prisma, userId);
-
-            const serialized = pageItems.map((row) => {
-                const membership = row.memberships[0]!;
-                const role = membership.role === "OWNER" ? "owner" as const : "member" as const;
-                const context = membership.role === "OWNER"
-                    ? { role: "owner" as const }
-                    : { role: "member" as const, connectionMap, viewerUserId: userId };
-                return {
-                    ...serializeSocialPlan(row, context),
-                    role,
-                    membership: {
-                        role,
-                        response: membership.response,
-                        privateNote: membership.privateNote,
-                        markedDoneAt: membership.markedDoneAt?.toISOString() ?? null,
-                    },
-                };
+            const page = await listPlans(prisma, userId, {
+                // scope has only ever taken effect on queries that include DONE. Kept as is because
+                // the app merges its owned and subscribed lists and would see different results.
+                scope: viewerDone === "any" ? scope : "all",
+                states: planStates,
+                viewerDone,
+                participantPersonId,
+                limit: Math.min(Math.max(Number(req.query.limit ?? 50), 1), 200),
+                cursor: typeof req.query.cursor === "string" ? req.query.cursor : undefined,
             });
 
             res.setHeader("Cache-Control", "no-cache");
-            res.json(
-                toJsonSafe({
-                    data: serialized,
-                    page: { limit, nextCursor },
-                })
-            );
+            res.json(toJsonSafe(page));
         } catch (err) {
             next(err);
         }
@@ -703,41 +456,7 @@ v1.patch("/plans/:planId", ...requireUser(), async (req: any, res, next) => {
         const userId = req.userId as string;
         const planId = req.params.planId;
 
-        await assertPlanPermission(prisma, userId, planId, "canEdit");
-
-        const current = await prisma.socialPlan.findFirst({ where: { id: planId, ownerId: userId } });
-        if (!current) return next({ status: 404, expose: true, message: "not_found" });
-
-        const currentEtag = planEtag(current);
-        const ifMatch = req.header("If-Match") ?? undefined;
-        if (ifMatchFailed(ifMatch, currentEtag)) {
-            return next({ status: 409, expose: true, message: "etag_mismatch" });
-        }
-
-        const patch = PlanPatchSchema.parse(req.body);
-
-        // Apply patch in-memory to validate cross-field semantics against the *final* state.
-        const finalTimePrecision = (("timePrecision" in patch) ? patch.timePrecision : current.timePrecision) ?? "UNSPECIFIED";
-        const finalAnchorStart =
-            ("anchorStart" in patch)
-                ? (patch.anchorStart === null ? null : (patch.anchorStart === undefined ? current.anchorStart : new Date(patch.anchorStart)))
-                : current.anchorStart;
-        const finalAnchorEnd =
-            ("anchorEnd" in patch)
-                ? (patch.anchorEnd === null ? null : (patch.anchorEnd === undefined ? current.anchorEnd : new Date(patch.anchorEnd)))
-                : current.anchorEnd;
-
-        validateTimeSemantics({
-            timePrecision: finalTimePrecision as any,
-            anchorStart: finalAnchorStart,
-            anchorEnd: finalAnchorEnd,
-        });
-
-        const updated = await prisma.socialPlan.update({
-            where: { id: current.id },
-            data: toPrismaUpdate(patch),
-            include: { participants: true },
-        });
+        const updated = await patchPlan(prisma, userId, planId, req.body, req.header("If-Match") ?? undefined);
 
         res.setHeader("ETag", planEtag(updated));
         res.json({ data: serializeSocialPlan(updated) });
@@ -754,9 +473,7 @@ v1.delete("/plans/:planId", ...requireUser(), async (req, res, next) => {
         const userId = (req as any).userId as string;
         const planId = req.params.planId as string;
 
-        await assertPlanPermission(prisma, userId, planId, "canDelete");
-
-        await prisma.socialPlan.delete({ where: { id: planId } });
+        await deletePlan(prisma, userId, planId);
 
         res.status(204).end();
     } catch (e) {
@@ -767,15 +484,6 @@ v1.delete("/plans/:planId", ...requireUser(), async (req, res, next) => {
 // ---------------------------------------------------------------------------
 // POST /v1/plans/:planId/participants — Add a participant to a plan
 // ---------------------------------------------------------------------------
-const AddParticipantSchema = z.object({
-    personId: z.string().uuid().nullable().optional(),
-    displayName: z.string().max(120).nullable().optional(),
-    isPrimary: z.boolean().default(false),
-}).refine(
-    (d) => d.personId || d.displayName,
-    { message: "At least one of personId or displayName is required" }
-);
-
 v1.post(
     "/plans/:planId/participants",
     ...requireUser(),
@@ -784,33 +492,7 @@ v1.post(
             const ownerId = (req as any).userId as string;
             const planId = req.params.planId as string;
 
-            const plan = await prisma.socialPlan.findFirst({ where: { id: planId, ownerId } });
-            if (!plan) return next({ status: 404, expose: true, message: "not_found" });
-
-            const data = AddParticipantSchema.parse(req.body);
-
-            // If personId provided, verify the person belongs to this user
-            if (data.personId) {
-                const person = await prisma.person.findFirst({
-                    where: { id: data.personId, ownerId },
-                });
-                if (!person) return next({ status: 404, expose: true, message: "person_not_found" });
-            }
-
-            const [participant] = await prisma.$transaction([
-                prisma.socialPlanParticipant.create({
-                    data: {
-                        planId: planId,
-                        personId: data.personId ?? null,
-                        displayName: data.displayName ?? null,
-                        isPrimary: data.isPrimary,
-                    },
-                }),
-                prisma.socialPlan.update({
-                    where: { id: planId },
-                    data: { updatedAt: new Date() },
-                }),
-            ]);
+            const participant = await addParticipant(prisma, ownerId, planId, req.body);
 
             res.setHeader("Location", `/v1/plans/${planId}/participants/${participant.id}`);
             res.status(201).json({
@@ -908,21 +590,7 @@ v1.delete("/plans/:planId/participants/:participantId", ...requireUser(), async 
         const planId = req.params.planId as string;
         const participantId = req.params.participantId as string;
 
-        const plan = await prisma.socialPlan.findFirst({ where: { id: planId, ownerId } });
-        if (!plan) return next({ status: 404, expose: true, message: "not_found" });
-
-        const result = await prisma.socialPlanParticipant.deleteMany({
-            where: { id: participantId, planId },
-        });
-
-        if (result.count === 0) {
-            return next({ status: 404, expose: true, message: "not_found" });
-        }
-
-        await prisma.socialPlan.update({
-            where: { id: planId },
-            data: { updatedAt: new Date() },
-        });
+        await removeParticipant(prisma, ownerId, planId, participantId);
 
         res.status(204).end();
     } catch (e) {
@@ -946,55 +614,9 @@ v1.get("/people", ...requireUser(), async (req, res, next) => {
             return next({ status: 400, expose: true, message: "q must not be blank" });
         }
 
-        let cursor: { displayName: string; id: string } | null = null;
-        if (cursorStr) {
-            try {
-                cursor = decodeDisplayNameCursor(cursorStr);
-            } catch (_e) {
-                return next({ status: 400, expose: true, message: "invalid_cursor" });
-            }
-        }
-
-        const where: Prisma.PersonWhereInput = {
-            ownerId,
-            ...(q
-                ? { displayName: { contains: q, mode: "insensitive" } }
-                : {}),
-            ...(cursor
-                ? {
-                    OR: [
-                        { displayName: { gt: cursor.displayName } },
-                        { displayName: cursor.displayName, id: { gt: cursor.id } },
-                    ],
-                }
-                : {}),
-        };
-
-        const rows = await prisma.person.findMany({
-            where,
-            include: { linkedUser: { select: linkedUserProfileSelect } },
-            orderBy: [{ displayName: "asc" }, { id: "asc" }],
-            take: limit + 1,
-        });
-
-        const hasNext = rows.length > limit;
-        const pageRows = hasNext ? rows.slice(0, limit) : rows;
-
-        let nextCursor: string | null = null;
-        if (hasNext) {
-            const lastRow = pageRows[pageRows.length - 1];
-            if (lastRow) {
-                nextCursor = encodeDisplayNameCursor({
-                    displayName: lastRow.displayName,
-                    id: lastRow.id,
-                });
-            }
-        }
-
-        res.json({
-            data: pageRows.map(serializePerson),
-            page: { limit, nextCursor },
-        });
+        res.json(
+            await listPeople(prisma, ownerId, { q, cursor: cursorStr, limit })
+        );
     } catch (e) {
         next(e);
     }
@@ -1009,15 +631,10 @@ v1.post(
     withIdempotency("POST /v1/people", async (req, res, next) => {
         try {
             const ownerId = (req as any).userId as string;
-            const input = CreatePersonSchema.parse(req.body);
-
-            const person = await prisma.person.create({
-                data: toPersonCreateData(ownerId, input),
-                include: { linkedUser: { select: linkedUserProfileSelect } },
-            });
+            const person = await createPerson(prisma, ownerId, req.body);
 
             res.setHeader("Location", `/v1/people/${person.id}`);
-            res.status(201).json({ data: serializePerson(person) });
+            res.status(201).json({ data: person });
         } catch (e) {
             next(e);
         }
@@ -1032,13 +649,7 @@ v1.get("/people/:personId", ...requireUser(), async (req, res, next) => {
         const ownerId = (req as any).userId as string;
         const personId = req.params.personId;
 
-        const person = await prisma.person.findFirst({
-            where: { id: personId, ownerId },
-            include: { linkedUser: { select: linkedUserProfileSelect } },
-        });
-        if (!person) return next({ status: 404, expose: true, message: "not_found" });
-
-        res.json({ data: serializePerson(person) });
+        res.json({ data: await getPerson(prisma, ownerId, personId) });
     } catch (e) {
         next(e);
     }
@@ -1052,26 +663,7 @@ v1.patch("/people/:personId", ...requireUser(), async (req, res, next) => {
         const ownerId = (req as any).userId as string;
         const personId = req.params.personId;
 
-        const current = await prisma.person.findFirst({
-            where: { id: personId, ownerId },
-            include: { linkedUser: { select: linkedUserProfileSelect } },
-        });
-        if (!current) return next({ status: 404, expose: true, message: "not_found" });
-
-        const patch = PatchPersonSchema.parse(req.body);
-        const data = toPersonPatchData(patch);
-
-        if (Object.keys(data).length === 0) {
-            return res.json({ data: serializePerson(current) });
-        }
-
-        const updated = await prisma.person.update({
-            where: { id: current.id },
-            data,
-            include: { linkedUser: { select: linkedUserProfileSelect } },
-        });
-
-        res.json({ data: serializePerson(updated) });
+        res.json({ data: await patchPerson(prisma, ownerId, personId, req.body) });
     } catch (e) {
         next(e);
     }
@@ -1114,13 +706,7 @@ v1.delete("/people/:personId", ...requireUser(), async (req, res, next) => {
         const ownerId = (req as any).userId as string;
         const personId = req.params.personId;
 
-        const result = await prisma.person.deleteMany({
-            where: { id: personId, ownerId },
-        });
-
-        if (result.count === 0) {
-            return next({ status: 404, expose: true, message: "not_found" });
-        }
+        await deletePerson(prisma, ownerId, personId);
 
         res.status(204).end();
     } catch (e) {
@@ -1780,5 +1366,4 @@ app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
         .json(problem);
 });
 
-const port = Number(process.env.PORT ?? 3000);
 app.listen(port, () => console.log(`API listening on :${port}`));

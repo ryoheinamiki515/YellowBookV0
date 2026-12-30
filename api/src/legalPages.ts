@@ -7,7 +7,8 @@
 import express from "express";
 
 export const SUPPORT_EMAIL = "tunatiff007@gmail.com";
-const LAST_UPDATED = "October 11, 2026";
+const PRIVACY_LAST_UPDATED = "December 30, 2026";
+const TERMS_LAST_UPDATED = "October 11, 2026";
 const HTML_CACHE_CONTROL = "public, max-age=3600";
 
 export type LegalPage = { path: string; title: string; body: string };
@@ -44,7 +45,7 @@ export const PRIVACY_PAGE: LegalPage = {
     path: "/privacy",
     title: "Privacy Policy",
     body: `
-<p class="muted">Last updated ${LAST_UPDATED}</p>
+<p class="muted">Last updated ${PRIVACY_LAST_UPDATED}</p>
 <p>YellowBook is built to be private by default. We collect only what we need to make the app work for you, we never sell your data, and we don't use advertising or third-party analytics.</p>
 
 <h2>What we collect</h2>
@@ -61,6 +62,9 @@ export const PRIVACY_PAGE: LegalPage = {
 
 <h2>Who can see it</h2>
 <p>Your people and notes are visible only to you. A plan is visible to someone else only if you share it with them or invite them to it. Connected users can see your display name and profile photo.</p>
+
+<h2>AI assistants you connect</h2>
+<p>YellowBook doesn't send your data to AI assistants unless you connect one. If you do, that assistant can read, add, change and delete your people, plans and notes on your behalf, and what it reads is handled under its provider's own privacy policy. You can see and disconnect your assistants at any time on the <a href="/connected-assistants">connected assistants</a> page.</p>
 
 <h2>Service providers</h2>
 <p>We rely on a small number of providers to run YellowBook: Auth0 and Google Firebase Authentication (sign-in), Railway (app servers and database), Cloudflare R2 (profile photo storage) and Expo / Apple Push Notification service (notifications). They process data only on our behalf.</p>
@@ -83,7 +87,7 @@ export const TERMS_PAGE: LegalPage = {
     path: "/terms",
     title: "Terms of Service",
     body: `
-<p class="muted">Last updated ${LAST_UPDATED}</p>
+<p class="muted">Last updated ${TERMS_LAST_UPDATED}</p>
 <p>By using YellowBook you agree to these terms. If you don't agree, please don't use the app.</p>
 
 <h2>Your account</h2>
