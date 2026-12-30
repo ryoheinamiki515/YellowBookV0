@@ -181,10 +181,13 @@ export function createAssistantServer(prisma: PrismaClient, userId: string): Mcp
             if (input.neighborhood !== undefined) patch.neighborhood = input.neighborhood || null;
             if (input.birthday !== undefined) patch.birthday = input.birthday;
             if (input.archived !== undefined) patch.archivedAt = input.archived ? new Date().toISOString() : null;
-            const note = await editedNote(input, async () => (await people.getPerson(prisma, userId, input.person_id)).notes);
-            if (note !== undefined) patch.notes = note;
+            if (input.note !== undefined) patch.notes = input.note || null;
+            assertOneNoteEdit(input);
 
-            return { person: toPerson(await people.patchPerson(prisma, userId, input.person_id, patch)) };
+            const person = input.append_note === undefined
+                ? await people.patchPerson(prisma, userId, input.person_id, patch)
+                : await people.appendPersonNote(prisma, userId, input.person_id, input.append_note, patch);
+            return { person: toPerson(person) };
         }
     );
 
@@ -283,10 +286,11 @@ export function createAssistantServer(prisma: PrismaClient, userId: string): Mcp
             const patch: Record<string, unknown> = input.when ? { ...parseWhen(input.when) } : {};
             if (input.title !== undefined) patch.intentText = input.title;
             if (input.location !== undefined) patch.locationText = input.location || null;
-            const note = await editedNote(input, async () => (await planResult(input.plan_id)).plan.note);
-            if (note !== undefined) patch.contextNote = note;
+            if (input.note !== undefined) patch.contextNote = input.note || null;
+            assertOneNoteEdit(input);
 
-            await plans.patchPlan(prisma, userId, input.plan_id, patch);
+            if (input.append_note === undefined) await plans.patchPlan(prisma, userId, input.plan_id, patch);
+            else await plans.appendPlanNote(prisma, userId, input.plan_id, input.append_note, patch);
             return planResult(input.plan_id);
         }
     );
@@ -417,13 +421,10 @@ function parseWhen(input: z.output<typeof when>): StoredWhen {
     throw new ToolError(`when.${needed} is required when kind is ${kind}.`);
 }
 
-async function editedNote(
-    input: { note?: string | null | undefined; append_note?: string | undefined },
-    readCurrent: () => Promise<string | null>
-): Promise<string | null | undefined> {
-    if (input.append_note === undefined) return input.note === undefined ? undefined : input.note || null;
-    if (input.note !== undefined) throw new ToolError("Use either note or append_note, not both.");
-    return [await readCurrent(), input.append_note].filter(Boolean).join("\n");
+function assertOneNoteEdit(input: { note?: string | null | undefined; append_note?: string | undefined }): void {
+    if (input.note !== undefined && input.append_note !== undefined) {
+        throw new ToolError("Use either note or append_note, not both.");
+    }
 }
 
 function explainError(tool: string, error: any): string {

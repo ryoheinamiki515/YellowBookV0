@@ -100,7 +100,13 @@ function zonedToUtc(date: string, hour: number, minute: number, timezone: string
     const asIfUtc = Date.UTC(year, month - 1, day, hour, minute);
     // The offset depends on the instant, which depends on the offset; the second pass settles DST changes.
     const firstGuess = asIfUtc - offsetMs(asIfUtc, timezone);
-    return new Date(asIfUtc - offsetMs(firstGuess, timezone)).toISOString();
+    const instant = new Date(asIfUtc - offsetMs(firstGuess, timezone));
+
+    const requested = new Date(asIfUtc).toISOString().slice(0, 16);
+    if (wallClock(instant, timezone) !== requested) {
+        throw new WhenError(`${requested} doesn't exist in ${timezone} because the clocks change then. Ask for another time.`);
+    }
+    return instant.toISOString();
 }
 
 function offsetMs(instant: number, timezone: string): number {

@@ -138,17 +138,17 @@ export async function createPerson(prisma: PrismaClient, ownerId: string, body: 
     return serializePerson(person);
 }
 
-async function findOwnedPerson(prisma: PrismaClient, ownerId: string, personId: string) {
+async function findOwnedPerson(prisma: Prisma.TransactionClient, ownerId: string, personId: string) {
     const person = await prisma.person.findFirst({ where: { id: personId, ownerId }, include });
     if (!person) throw { status: 404, expose: true, message: "not_found" };
     return person;
 }
 
-export async function getPerson(prisma: PrismaClient, ownerId: string, personId: string) {
+export async function getPerson(prisma: Prisma.TransactionClient, ownerId: string, personId: string) {
     return serializePerson(await findOwnedPerson(prisma, ownerId, personId));
 }
 
-export async function patchPerson(prisma: PrismaClient, ownerId: string, personId: string, body: unknown) {
+export async function patchPerson(prisma: Prisma.TransactionClient, ownerId: string, personId: string, body: unknown) {
     const current = await findOwnedPerson(prisma, ownerId, personId);
     const data = toPersonPatchData(PatchPersonSchema.parse(body));
     if (Object.keys(data).length === 0) return serializePerson(current);
@@ -160,4 +160,19 @@ export async function patchPerson(prisma: PrismaClient, ownerId: string, personI
 export async function deletePerson(prisma: PrismaClient, ownerId: string, personId: string): Promise<void> {
     const result = await prisma.person.deleteMany({ where: { id: personId, ownerId } });
     if (result.count === 0) throw { status: 404, expose: true, message: "not_found" };
+}
+
+/** Adds a line to a person's note, along with any other changes. Simultaneous calls all keep their line. */
+export async function appendPersonNote(
+    prisma: PrismaClient,
+    ownerId: string,
+    personId: string,
+    line: string,
+    patch: Record<string, unknown> = {}
+) {
+    return prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT 1 FROM "Person" WHERE "id" = ${personId}::uuid AND "ownerId" = ${ownerId}::uuid FOR UPDATE`;
+        const { notes } = await getPerson(tx, ownerId, personId);
+        return patchPerson(tx, ownerId, personId, { ...patch, notes: [notes, line].filter(Boolean).join("\n") });
+    });
 }

@@ -255,7 +255,7 @@ export async function listPlans(prisma: PrismaClient, userId: string, options: L
 }
 
 export async function patchPlan(
-    prisma: PrismaClient,
+    prisma: Prisma.TransactionClient,
     userId: string,
     planId: string,
     body: unknown,
@@ -294,6 +294,24 @@ export async function patchPlan(
         where: { id: current.id },
         data: toPrismaUpdate(patch),
         include: { participants: true },
+    });
+}
+
+/** Adds a line to a plan's private note, along with any other changes. Simultaneous calls all keep their line. */
+export async function appendPlanNote(
+    prisma: PrismaClient,
+    userId: string,
+    planId: string,
+    line: string,
+    patch: Record<string, unknown> = {}
+) {
+    return prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT 1 FROM "SocialPlan" WHERE "id" = ${planId}::uuid AND "ownerId" = ${userId}::uuid FOR UPDATE`;
+        const { plan } = await assertPlanPermission(tx, userId, planId, "canEdit");
+        return patchPlan(tx, userId, planId, {
+            ...patch,
+            contextNote: [plan.contextNote, line].filter(Boolean).join("\n"),
+        });
     });
 }
 

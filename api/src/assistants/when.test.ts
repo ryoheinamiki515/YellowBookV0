@@ -37,6 +37,12 @@ test("days and windows keep their dates in every time zone", () => {
     }
 });
 
+test("a time skipped by a daylight saving change is refused, not moved", () => {
+    for (const [datetime, timezone] of [["2027-03-14T02:30", NY], ["2027-03-28T01:15", "Europe/London"]] as const) {
+        assert.throws(() => toStoredWhen({ kind: "exact", datetime, timezone }), /doesn't exist/);
+    }
+});
+
 test("an explicit UTC offset wins over the time zone", () => {
     const stored = toStoredWhen({ kind: "exact", datetime: "2027-01-15T19:30:00-08:00", timezone: NY });
     assert.equal(stored.anchorStart, "2027-01-16T03:30:00.000Z");

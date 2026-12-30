@@ -372,6 +372,18 @@ describe("assistant access", { skip: databaseUrl ? false : "ASSISTANT_TEST_DATAB
         await fails("get_plan", { plan_id }, /Not found/);
     });
 
+    test("notes added at the same time are all kept", async () => {
+        const { call } = await assistant("owner");
+        const lines = Array.from({ length: 8 }, (_, i) => `line ${i}`);
+        const { person_id } = (await call("add_person", { name: "Busy" })).person;
+        await Promise.all(lines.map((append_note) => call("update_person", { person_id, append_note })));
+        assert.deepEqual((await call("get_person", { person_id })).person.note.split("\n").sort(), lines);
+
+        const { plan_id } = (await call("add_plan", { title: "Busy plan" })).plan;
+        await Promise.all(lines.map((append_note) => call("update_plan", { plan_id, append_note })));
+        assert.deepEqual((await call("get_plan", { plan_id })).plan.note.split("\n").sort(), lines);
+    });
+
     test("paging through one person's plans returns each exactly once", async () => {
         const { call } = await assistant("owner");
         const { person } = await call("add_person", { name: "Pager" });
