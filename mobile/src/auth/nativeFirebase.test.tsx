@@ -75,6 +75,8 @@ test("registered form submits just the native sign-in and clears the masked pass
     expect(JSON.stringify(screen.toJSON())).not.toMatch(/Create Account/);
     expect(JSON.stringify(screen.toJSON())).toMatch(/Forgot password/);
     expect(inputs()[1].props.secureTextEntry).toBe(true);
+    // iOS pairs these two to offer saved logins above the keyboard.
+    expect(inputs().map((n: any) => n.props.textContentType)).toEqual(["username", "password"]);
     await act(async () => {
         inputs()[0].props.onChangeText("  form@example.invalid  ");
         inputs()[1].props.onChangeText(" spaces ");
@@ -170,6 +172,7 @@ test('the form rejects blank input and only requests recovery after an explicit 
     await act(async () => { forgot.props.onPress(); });
     expect(actions()[0].props.label).toBe('Send Reset Link');
     expect(screen.root.findAllByType(AppTextInput)).toHaveLength(1);
+    expect(screen.root.findByType(AppTextInput).props.textContentType).toBe('emailAddress');
     expect(sdk.sendPasswordResetEmail).not.toHaveBeenCalled();
     await act(async () => { screen.root.findByType(AppTextInput).props.onChangeText('reset@example.invalid'); });
     await act(async () => { await actions()[0].props.onPress(); });

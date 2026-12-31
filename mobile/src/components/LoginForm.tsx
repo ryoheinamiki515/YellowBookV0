@@ -130,6 +130,8 @@ export function LoginForm({ accessDenied = false }: { accessDenied?: boolean }) 
                     autoCapitalize="none"
                     autoCorrect={false}
                     autoComplete="email"
+                    // iOS offers saved logins for "username"; "emailAddress" only offers contact info.
+                    textContentType={mode === "reset" ? "emailAddress" : "username"}
                     keyboardType="email-address"
                     editable={!busy}
                     value={email}
@@ -166,6 +168,7 @@ export function LoginForm({ accessDenied = false }: { accessDenied?: boolean }) 
                         autoCapitalize="none"
                         autoCorrect={false}
                         autoComplete="current-password"
+                        textContentType="password"
                         editable={!busy}
                         value={password}
                         onChangeText={setPassword}
